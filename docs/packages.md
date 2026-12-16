@@ -26,7 +26,8 @@ stow <package>
 ## Notes
 
 - `shell`: `.zshrc` and `.bashrc` load every file in `~/.shell.d/`.
-  Some aliases in `~/.shell.d/aliases` are Fedora-specific and need adjustment on Debian or Arch.
+  The `dnfi` and `dnfrm` aliases are Fedora-specific and need adjustment on Debian or Arch.
+  `upall` is cross-platform and runs `scripts/update.sh`.
 - `nvim`: this is a stock LazyVim setup; see the [LazyVim documentation](https://www.lazyvim.org/) for the layout and commands.
   `lazy-lock.json` pins plugin versions, and Mason installs the configured LSP servers.
 - `git`: the config signs commits and tags with an SSH key and uses the GitHub CLI for GitHub credentials.
@@ -44,6 +45,6 @@ When forking this repo, review these before running `setup.sh`:
 - **Git:** `user.name`, `user.email`, `user.signingkey`, and `~/.ssh/allowed_signers`.
   Remove signing if you do not use it.
 - **Zed:** `ssh_connections` host, username, and project paths, plus the agent server command if you do not use `opencode`.
-- **Shell:** Flutter path, `~/.pub-cache` path, Linux Homebrew path, and the Fedora-specific aliases.
+- **Shell:** Flutter path, `~/.pub-cache` path, Linux Homebrew path, and the Fedora-specific `dnfi`/`dnfrm` aliases.
 - **Fonts:** Nerd Font family names must match what is installed.
 - **Themes:** Catppuccin is used throughout; keep the bundled themes or change every reference consistently.
