@@ -215,8 +215,9 @@ If you created local files through a symlink, they live in the repo and will be 
 8. On Linux, zsh plugin discovery depends on `plocate`.
    If it is missing, the plugins are skipped silently.
    Install `plocate` or hardcode the plugin paths.
-9. `scripts/` is legacy.
-   See the note in the [README](../README.md#legacy-scripts).
+9. `scripts/legacy/` is unsupported.
+   `scripts/update.sh` is the maintained updater; see [Updating packages](updating.md).
+   See the note in the [README](../README.md#scripts).
 
 ## A note on distribution coverage
 

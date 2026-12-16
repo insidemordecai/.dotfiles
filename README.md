@@ -33,6 +33,20 @@ git clone https://github.com/insidemordecai/.dotfiles.git ~/.dotfiles
 The repo must sit directly under your home directory (`~/.dotfiles` or `~/dotfiles`).
 Stow's default target is the parent of the repo, so cloning somewhere like `~/src/dotfiles` would link files into `~/src` instead of `$HOME`.
 
+## Updating packages
+
+`scripts/update.sh` detects the package managers installed on the machine and updates them.
+It covers Homebrew, APT, DNF, pacman, AUR through `yay`/`paru`, and Flatpak.
+The `upall` alias points at the same script.
+
+```sh
+./scripts/update.sh --check     # list pending updates, read-only
+./scripts/update.sh --dry-run   # print the commands
+./scripts/update.sh             # confirm, then update
+```
+
+See [Updating](docs/updating.md) for unattended runs, cleanup, cron examples, exit codes, caveats, and how the tests work.
+
 ## Packages
 
 | Package | Links into |
@@ -71,12 +85,15 @@ The full list, install commands, font links, and shell-switch instructions are i
 ## Documentation
 
 - [Installation](docs/installation.md) — prerequisites, `setup.sh` walkthrough, switching from bash to zsh, uninstall, known limitations.
+- [Updating](docs/updating.md) — package managers, modes, unattended runs, logging, caveats, and the test suite.
 - [GNU Stow](docs/stow.md) — how packages, targets, folding, and symlinks work.
 - [Packages](docs/packages.md) — what each package configures and what must be personalised.
 - [Troubleshooting](docs/troubleshooting.md) — conflicts, missing tools, plugin bootstrap, fonts, and signing errors.
 
-## Legacy scripts
+## Scripts
 
-`scripts/` contains provisioning scripts written for an older Fedora setup.
+`scripts/update.sh` is the supported cross-platform updater; see [Updating](docs/updating.md).
+
+`scripts/legacy/` contains provisioning scripts written for an older Fedora setup.
 They are not stowed, not run by `setup.sh`, and are unsupported: they make system-wide changes with `sudo`, pin old versions, and do not reflect the current macOS/Debian/Arch setup.
 Review or rewrite them before using anything there.

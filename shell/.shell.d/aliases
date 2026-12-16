@@ -43,7 +43,9 @@ alias dnfi='sudo dnf install'
 alias dnfrm='sudo dnf remove'
 alias flati='flatpak install'
 alias flatrm='flatpak remove'
-alias upall='sudo dnf update -y && flatpak update -y'
+
+# Update all detected package managers (extra flags are passed through)
+alias upall='~/.dotfiles/scripts/update.sh'
 
 # System
 alias sus="echo 'sudo systemctl suspend' | sudo at now + 2 minutes"

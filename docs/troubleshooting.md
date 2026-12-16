@@ -114,9 +114,10 @@ Confirm the files exist with `brew --prefix`.
 
 ### Aliases fail on Debian or Arch
 
-`.shell.d/aliases` still defines some Fedora-oriented commands such as `dnfi`, `dnfrm`, and `upall`.
+`.shell.d/aliases` still defines some Fedora-oriented commands such as `dnfi` and `dnfrm`.
 They only work on Fedora with `dnf`.
-Remove or rewrite them for your distribution; the unrelated aliases (`eza`, `trash`, `zoxide`, Git) work anywhere the tools are installed.
+`upall` is cross-platform and runs [the update script](updating.md).
+Remove or rewrite the Fedora-only aliases for your distribution; the unrelated aliases (`eza`, `trash`, `zoxide`, Git) work anywhere the tools are installed.
 
 ### `eza` or `trash` not found
 
