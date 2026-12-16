@@ -201,7 +201,7 @@ If the links point back into `~/.dotfiles`, Stow is working as intended.
 
 ## What is not stowed
 
-`scripts/` contains legacy provisioning scripts and is not a package.
+`scripts/legacy/` contains legacy provisioning scripts and is not a package.
 `docs/` contains this documentation.
 `setup.sh` explicitly skips both.
 It also lists `.git`, although the `*/` glob never matches dot-directories, so that entry is harmless rather than necessary.

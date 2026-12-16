@@ -77,6 +77,6 @@ The full list, install commands, font links, and shell-switch instructions are i
 
 ## Legacy scripts
 
-`scripts/` contains provisioning scripts written for an older Fedora setup.
+`scripts/legacy/` contains provisioning scripts written for an older Fedora setup.
 They are not stowed, not run by `setup.sh`, and are unsupported: they make system-wide changes with `sudo`, pin old versions, and do not reflect the current macOS/Debian/Arch setup.
 Review or rewrite them before using anything there.
