@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 #
 # Cross-platform update helper for macOS and Linux.
-#
-# This first stage detects the platform and installed package managers, then
-# reports pending updates using read-only queries.
+# Updates only the package managers that are actually installed.
 #
 # Compatible with macOS Bash 3.2: no associative arrays, mapfile, ${var,,},
 # flock, or GNU-only tools.
@@ -12,6 +10,10 @@ set -u -o pipefail
 
 SCRIPT_VERSION="1.0.0"
 
+CHECK_ONLY=false
+DRY_RUN=false
+PLAN_ONLY=false
+ASSUME_YES=false
 QUIET=false
 ONLY_RAW=""
 SKIP_RAW=""
@@ -23,6 +25,11 @@ OS_RELEASE_FILE="/etc/os-release"
 BREW_CMD=""
 AUR_CMD=""
 MANAGERS=()
+RESULT_NAMES=()
+RESULT_STATUS=()
+FAILED=0
+NEEDS_SUDO=false
+SUDO_KEEPALIVE_PID=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_RESET=$'\033[0m'
@@ -46,14 +53,23 @@ usage() {
   cat <<'EOF'
 Usage: scripts/update.sh [options]
 
-Inspect pending package updates for the package managers installed on this machine.
+Update the package managers installed on this machine.
+By default the script detects managers, prints the commands, and asks for confirmation.
 
-Options:
-  --check            List pending updates using read-only queries.
-  --only LIST        Only inspect the listed managers (comma-separated).
+Modes:
+  --check            List pending updates using read-only queries. No changes.
+  --dry-run, -n      Print the commands that would run. No changes.
+  --yes, -y          Run unattended with noninteractive flags.
+
+Update options:
+  --only LIST        Only use the listed managers (comma-separated).
   --skip LIST        Skip the listed managers (comma-separated).
-  --quiet, -q        Only print package manager output.
+
+Output options:
+  --quiet, -q        Only print errors and the final summary.
   --no-color         Disable colored output.
+
+Other:
   --help, -h         Show this help and exit.
   --version          Show the script version and exit.
 
@@ -63,7 +79,8 @@ Managers:
 Examples:
   scripts/update.sh
   scripts/update.sh --check
-  scripts/update.sh --only brew,flatpak
+  scripts/update.sh --dry-run --only brew,flatpak
+  scripts/update.sh --yes
   scripts/update.sh --skip aur
 EOF
 }
@@ -166,6 +183,13 @@ manager_name() {
     flatpak) printf 'Flatpak' ;;
     *) printf '%s' "$1" ;;
   esac
+}
+
+manager_requires_sudo() {
+  case "$1" in
+    apt|dnf|pacman) return 0 ;;
+  esac
+  return 1
 }
 
 detect_platform() {
@@ -288,6 +312,12 @@ detect_managers() {
     die "No managers remain after applying --only/--skip."
   fi
   MANAGERS=("${filtered[@]}")
+
+  for m in "${MANAGERS[@]}"; do
+    if manager_requires_sudo "$m"; then
+      NEEDS_SUDO=true
+    fi
+  done
 }
 
 check_header() {
@@ -365,6 +395,210 @@ run_checks() {
   done
 }
 
+run_cmd() {
+  local label="$1"
+  shift
+
+  printf '%s  $ %s%s\n' "$C_DIM" "$*" "$C_RESET"
+
+  if [ "$PLAN_ONLY" = true ] || [ "$DRY_RUN" = true ]; then
+    return 0
+  fi
+
+  local rc=0
+  if [ "$QUIET" = true ]; then
+    "$@" >/dev/null 2>&1 || rc=$?
+  else
+    "$@" || rc=$?
+  fi
+
+  if [ "$rc" -ne 0 ] && [ "$QUIET" = true ]; then
+    error "$label failed (exit $rc)."
+  fi
+  return "$rc"
+}
+
+run_sudo_cmd() {
+  local label="$1"
+  shift
+  if [ "$(id -u)" -eq 0 ]; then
+    run_cmd "$label" "$@"
+  else
+    run_cmd "$label" sudo "$@"
+  fi
+}
+
+update_brew() {
+  local rc=0
+  section "Homebrew"
+  run_cmd "Homebrew update" env HOMEBREW_NO_AUTO_UPDATE=1 "$BREW_CMD" update || rc=$?
+  run_cmd "Homebrew upgrade" env HOMEBREW_NO_AUTO_UPDATE=1 "$BREW_CMD" upgrade || rc=$?
+  return "$rc"
+}
+
+update_apt() {
+  local rc=0
+  section "APT"
+  run_sudo_cmd "APT update" env DEBIAN_FRONTEND=noninteractive apt-get update || rc=$?
+  run_sudo_cmd "APT upgrade" env DEBIAN_FRONTEND=noninteractive apt-get -y \
+    -o Dpkg::Options::=--force-confdef \
+    -o Dpkg::Options::=--force-confold upgrade || rc=$?
+  return "$rc"
+}
+
+update_dnf() {
+  local rc=0
+  section "DNF"
+  run_sudo_cmd "DNF upgrade" dnf upgrade --refresh -y || rc=$?
+  return "$rc"
+}
+
+update_pacman() {
+  local rc=0
+  section "pacman"
+  run_sudo_cmd "pacman upgrade" pacman -Syu --noconfirm || rc=$?
+  return "$rc"
+}
+
+update_aur() {
+  local rc=0
+  section "AUR ($AUR_CMD)"
+  run_cmd "AUR upgrade" "$AUR_CMD" -Sua --noconfirm || rc=$?
+  return "$rc"
+}
+
+update_flatpak() {
+  local rc=0
+  section "Flatpak"
+  run_cmd "Flatpak update" flatpak update -y || rc=$?
+  return "$rc"
+}
+
+add_result() {
+  RESULT_NAMES[${#RESULT_NAMES[@]}]="$1"
+  RESULT_STATUS[${#RESULT_STATUS[@]}]="$2"
+}
+
+reset_results() {
+  RESULT_NAMES=()
+  RESULT_STATUS=()
+  FAILED=0
+}
+
+run_manager() {
+  local id="$1" rc=0
+  case "$id" in
+    brew) update_brew || rc=$? ;;
+    apt) update_apt || rc=$? ;;
+    dnf) update_dnf || rc=$? ;;
+    pacman) update_pacman || rc=$? ;;
+    aur) update_aur || rc=$? ;;
+    flatpak) update_flatpak || rc=$? ;;
+  esac
+
+  if [ "$PLAN_ONLY" = true ] || [ "$DRY_RUN" = true ]; then
+    add_result "$id" "planned"
+    return 0
+  fi
+
+  if [ "$rc" -eq 0 ]; then
+    add_result "$id" "ok"
+  else
+    add_result "$id" "failed:$rc"
+    FAILED=1
+  fi
+  return 0
+}
+
+stop_sudo_keepalive() {
+  if [ -n "$SUDO_KEEPALIVE_PID" ]; then
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    SUDO_KEEPALIVE_PID=""
+  fi
+}
+
+cleanup() {
+  stop_sudo_keepalive
+}
+
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT TERM
+
+preflight_sudo() {
+  if [ "$NEEDS_SUDO" = false ]; then
+    return 0
+  fi
+
+  if [ "$ASSUME_YES" = true ]; then
+    if ! sudo -n true >/dev/null 2>&1; then
+      die "sudo requires a password in unattended mode. Run 'sudo -v' first or omit --yes."
+    fi
+  else
+    info "Requesting sudo access..."
+    sudo -v || die "Could not obtain sudo access."
+  fi
+
+  (
+    while kill -0 "$$" 2>/dev/null; do
+      sudo -n true >/dev/null 2>&1 || exit 0
+      sleep 50
+    done
+    exit 0
+  ) &
+  SUDO_KEEPALIVE_PID=$!
+}
+
+show_plan() {
+  local m
+  PLAN_ONLY=true
+  for m in "${MANAGERS[@]}"; do
+    run_manager "$m"
+  done
+  PLAN_ONLY=false
+}
+
+confirm_run() {
+  local reply
+  if [ "$ASSUME_YES" = true ]; then
+    return 0
+  fi
+  if [ ! -t 0 ]; then
+    die "No terminal is available for confirmation. Rerun with --yes for unattended mode."
+  fi
+  printf '\nProceed with updates? [y/N] '
+  read -r reply
+  case "$reply" in
+    y|Y|yes|YES) return 0 ;;
+    *) info "Aborted."; return 1 ;;
+  esac
+}
+
+show_summary() {
+  local i name status
+  section "Summary"
+  if [ "${#RESULT_NAMES[@]}" -eq 0 ]; then
+    info "  Nothing to do."
+  else
+    i=0
+    while [ "$i" -lt "${#RESULT_NAMES[@]}" ]; do
+      name="$(manager_name "${RESULT_NAMES[$i]}")"
+      status="${RESULT_STATUS[$i]}"
+      case "$status" in
+        ok)
+          printf '  %-18s %s%s%s\n' "$name" "$C_GREEN" "ok" "$C_RESET"
+          ;;
+        planned)
+          printf '  %-18s %s%s%s\n' "$name" "$C_DIM" "planned" "$C_RESET"
+          ;;
+        failed:*)
+          printf '  %-18s %s%s (exit %s)%s\n' "$name" "$C_RED" "failed" "${status#failed:}" "$C_RESET"
+          ;;
+      esac
+      i=$((i + 1))
+    done
+  fi
+}
+
 show_detected() {
   local names="" m
   section "Detected"
@@ -382,6 +616,15 @@ main() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --check)
+        CHECK_ONLY=true
+        shift
+        ;;
+      --dry-run|-n)
+        DRY_RUN=true
+        shift
+        ;;
+      --yes|-y)
+        ASSUME_YES=true
         shift
         ;;
       --only)
@@ -457,10 +700,56 @@ main() {
     IFS="$old_ifs"
   fi
 
+  if [ "$CHECK_ONLY" = true ] && [ "$DRY_RUN" = true ]; then
+    die "--check and --dry-run cannot be used together."
+  fi
+  if [ "$CHECK_ONLY" = true ] && [ "$ASSUME_YES" = true ]; then
+    die "--check does not combine with --yes."
+  fi
+  if [ "$DRY_RUN" = true ] && [ "$ASSUME_YES" = true ]; then
+    die "--dry-run does not combine with --yes."
+  fi
+
+  if [ "$(id -u)" -eq 0 ]; then
+    die "Run this script as a normal user; it will call sudo when needed."
+  fi
+
   detect_platform
   detect_managers
   show_detected
-  run_checks
+
+  if [ "$CHECK_ONLY" = true ]; then
+    run_checks
+    exit 0
+  fi
+
+  if [ "$DRY_RUN" = true ]; then
+    section "Plan"
+    show_plan
+    show_summary
+    exit 0
+  fi
+
+  if [ "$QUIET" = false ] && [ "$ASSUME_YES" = false ]; then
+    section "Plan"
+    show_plan
+    reset_results
+  fi
+
+  confirm_run || exit 0
+
+  preflight_sudo
+
+  local m
+  for m in "${MANAGERS[@]}"; do
+    run_manager "$m"
+  done
+
+  show_summary
+
+  if [ "$FAILED" -ne 0 ]; then
+    exit 1
+  fi
   exit 0
 }
 
