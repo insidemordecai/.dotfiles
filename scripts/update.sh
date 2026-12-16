@@ -716,7 +716,7 @@ preflight_sudo() {
       sleep 50
     done
     exit 0
-  ) &
+  ) >/dev/null 2>&1 &
   SUDO_KEEPALIVE_PID=$!
 }
 
