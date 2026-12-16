@@ -15,6 +15,8 @@ DRY_RUN=false
 PLAN_ONLY=false
 ASSUME_YES=false
 QUIET=false
+LOG_ENABLED=true
+LOG_FILE=""
 ONLY_RAW=""
 SKIP_RAW=""
 
@@ -29,7 +31,10 @@ RESULT_NAMES=()
 RESULT_STATUS=()
 FAILED=0
 NEEDS_SUDO=false
+LOCK_FILE=""
+LOCK_HELD=false
 SUDO_KEEPALIVE_PID=""
+LOG_DIR=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_RESET=$'\033[0m'
@@ -66,6 +71,8 @@ Update options:
   --skip LIST        Skip the listed managers (comma-separated).
 
 Output options:
+  --log FILE         Write the session log to FILE.
+  --no-log           Disable logging.
   --quiet, -q        Only print errors and the final summary.
   --no-color         Disable colored output.
 
@@ -108,6 +115,67 @@ section() {
   if [ "$QUIET" = false ]; then
     printf '\n%s== %s ==%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
   fi
+}
+
+log_msg() {
+  if [ -n "$LOG_FILE" ]; then
+    printf '%s\n' "$*" >>"$LOG_FILE"
+  fi
+}
+
+log_init() {
+  local explicit=false
+
+  if [ "$LOG_ENABLED" = false ]; then
+    return 0
+  fi
+
+  if [ -n "$LOG_FILE" ]; then
+    explicit=true
+  else
+    if [ "$CHECK_ONLY" = true ] || [ "$DRY_RUN" = true ]; then
+      return 0
+    fi
+    LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles"
+    LOG_FILE="$LOG_DIR/update-$(date +%Y%m%d-%H%M%S).log"
+  fi
+
+  mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || {
+    warn "Could not create log directory; logging disabled."
+    LOG_FILE=""
+    LOG_ENABLED=false
+    return 0
+  }
+
+  touch "$LOG_FILE" 2>/dev/null || {
+    warn "Could not create log file $LOG_FILE; logging disabled."
+    LOG_FILE=""
+    LOG_ENABLED=false
+    return 0
+  }
+
+  if [ "$explicit" = false ] && [ -n "$LOG_DIR" ]; then
+    rotate_logs
+  fi
+
+  log_msg "== dotfiles update =="
+  log_msg "started: $(date)"
+  log_msg "version: $SCRIPT_VERSION"
+  log_msg "platform: $OS_KERNEL $DISTRO_ID"
+}
+
+rotate_logs() {
+  local count=0 file
+  for file in "$LOG_DIR"/update-*.log; do
+    [ -e "$file" ] || continue
+    count=$((count + 1))
+  done
+  if [ "$count" -le 10 ]; then
+    return 0
+  fi
+  ls -1t "$LOG_DIR"/update-*.log 2>/dev/null | tail -n +11 | while IFS= read -r file; do
+    rm -f "$file"
+  done
 }
 
 trim_commas() {
@@ -328,9 +396,11 @@ print_check_output() {
   local output="$1"
   if [ -z "$output" ]; then
     info "  No updates found."
+    log_msg "  No updates found."
     return 0
   fi
   printf '%s\n' "$output"
+  log_msg "$output"
 }
 
 check_brew() {
@@ -400,6 +470,7 @@ run_cmd() {
   shift
 
   printf '%s  $ %s%s\n' "$C_DIM" "$*" "$C_RESET"
+  log_msg "  \$ $*"
 
   if [ "$PLAN_ONLY" = true ] || [ "$DRY_RUN" = true ]; then
     return 0
@@ -407,7 +478,14 @@ run_cmd() {
 
   local rc=0
   if [ "$QUIET" = true ]; then
-    "$@" >/dev/null 2>&1 || rc=$?
+    if [ -n "$LOG_FILE" ]; then
+      "$@" >>"$LOG_FILE" 2>&1 || rc=$?
+    else
+      "$@" >/dev/null 2>&1 || rc=$?
+    fi
+  elif [ -n "$LOG_FILE" ]; then
+    "$@" 2>&1 | tee -a "$LOG_FILE"
+    rc=${PIPESTATUS[0]}
   else
     "$@" || rc=$?
   fi
@@ -517,8 +595,38 @@ stop_sudo_keepalive() {
   fi
 }
 
+acquire_lock() {
+  local state_dir pid
+  state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles"
+  mkdir -p "$state_dir" 2>/dev/null || {
+    warn "Could not create state directory; continuing without a lock."
+    return 0
+  }
+  LOCK_FILE="$state_dir/update.lock"
+
+  if ! (set -o noclobber; printf '%s\n' "$$" >"$LOCK_FILE") 2>/dev/null; then
+    pid="$(cat "$LOCK_FILE" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      die "Another update is already running (PID $pid)."
+    fi
+    rm -f "$LOCK_FILE"
+    if ! (set -o noclobber; printf '%s\n' "$$" >"$LOCK_FILE") 2>/dev/null; then
+      die "Could not acquire lock $LOCK_FILE."
+    fi
+  fi
+  LOCK_HELD=true
+}
+
+release_lock() {
+  if [ "$LOCK_HELD" = true ] && [ -n "$LOCK_FILE" ]; then
+    rm -f "$LOCK_FILE"
+    LOCK_HELD=false
+  fi
+}
+
 cleanup() {
   stop_sudo_keepalive
+  release_lock
 }
 
 trap cleanup EXIT
@@ -597,6 +705,9 @@ show_summary() {
       i=$((i + 1))
     done
   fi
+  if [ -n "$LOG_FILE" ]; then
+    info "  Log: $LOG_FILE"
+  fi
 }
 
 show_detected() {
@@ -610,6 +721,7 @@ show_detected() {
     names="$names$(manager_name "$m")"
   done
   info "  Managers: $names"
+  log_msg "managers: $names"
 }
 
 main() {
@@ -647,6 +759,22 @@ main() {
         ;;
       --quiet|-q)
         QUIET=true
+        shift
+        ;;
+      --log)
+        [ "$#" -ge 2 ] || die "--log requires a path."
+        LOG_FILE="$2"
+        LOG_ENABLED=true
+        shift 2
+        ;;
+      --log=*)
+        LOG_FILE="${1#*=}"
+        LOG_ENABLED=true
+        shift
+        ;;
+      --no-log)
+        LOG_ENABLED=false
+        LOG_FILE=""
         shift
         ;;
       --no-color)
@@ -716,6 +844,7 @@ main() {
 
   detect_platform
   detect_managers
+  log_init
   show_detected
 
   if [ "$CHECK_ONLY" = true ]; then
@@ -738,6 +867,7 @@ main() {
 
   confirm_run || exit 0
 
+  acquire_lock
   preflight_sudo
 
   local m
@@ -746,6 +876,7 @@ main() {
   done
 
   show_summary
+  log_msg "finished: $(date)"
 
   if [ "$FAILED" -ne 0 ]; then
     exit 1
