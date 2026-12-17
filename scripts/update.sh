@@ -13,6 +13,7 @@ SCRIPT_VERSION="1.0.0"
 CHECK_ONLY=false
 DRY_RUN=false
 PLAN_ONLY=false
+PLAN_SECTION_SEEN=false
 ASSUME_YES=false
 CLEAN=false
 QUIET=false
@@ -117,7 +118,15 @@ die() {
 
 section() {
   if [ "$QUIET" = false ]; then
-    printf '\n%s== %s ==%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
+    if [ "$PLAN_ONLY" = true ]; then
+      if [ "$PLAN_SECTION_SEEN" = true ]; then
+        printf '\n'
+      fi
+      printf '  %s-- %s --%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
+      PLAN_SECTION_SEEN=true
+    else
+      printf '\n%s== %s ==%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
+    fi
   fi
 }
 
@@ -295,6 +304,38 @@ manager_requires_sudo() {
   return 1
 }
 
+read_os_release() {
+  local line key value
+  [ -r "$OS_RELEASE_FILE" ] || return 0
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      ID=*)
+        key="ID"
+        value="${line#ID=}"
+        ;;
+      ID_LIKE=*)
+        key="ID_LIKE"
+        value="${line#ID_LIKE=}"
+        ;;
+      *)
+        continue
+        ;;
+    esac
+    value="${value#\"}"
+    value="${value%\"}"
+    value="${value#\'}"
+    value="${value%\'}"
+    value="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
+    if [ "$key" = "ID" ]; then
+      DISTRO_ID="$value"
+    else
+      DISTRO_LIKE="$value"
+    fi
+  done <"$OS_RELEASE_FILE"
+}
+
 detect_platform() {
   OS_KERNEL="$(uname -s)"
   if [ "${DOTFILES_UPDATE_TEST:-0}" = "1" ] && [ -n "${DOTFILES_UPDATE_TEST_OS:-}" ]; then
@@ -309,9 +350,8 @@ detect_platform() {
     *) die "Unsupported operating system: $OS_KERNEL" ;;
   esac
 
-  if [ "$OS_KERNEL" = "Linux" ] && [ -r "$OS_RELEASE_FILE" ]; then
-    DISTRO_ID="$(awk -F= '/^ID=/{gsub(/\"/, "", $2); print $2; exit}' "$OS_RELEASE_FILE" | tr '[:upper:]' '[:lower:]')"
-    DISTRO_LIKE="$(awk -F= '/^ID_LIKE=/{gsub(/\"/, "", $2); print $2; exit}' "$OS_RELEASE_FILE" | tr '[:upper:]' '[:lower:]')"
+  if [ "$OS_KERNEL" = "Linux" ]; then
+    read_os_release
   fi
 }
 
@@ -501,11 +541,14 @@ run_checks() {
 }
 
 run_cmd() {
-  local label="$1"
+  local label="$1" indent="  "
   shift
 
-  printf '%s  $ %s%s\n' "$C_DIM" "$*" "$C_RESET"
-  log_msg "  \$ $*"
+  if [ "$PLAN_ONLY" = true ]; then
+    indent="    "
+  fi
+  printf '%s%s$ %s%s\n' "$C_DIM" "$indent" "$*" "$C_RESET"
+  log_msg "${indent}\$ $*"
 
   if [ "$PLAN_ONLY" = true ] || [ "$DRY_RUN" = true ]; then
     return 0
@@ -723,6 +766,7 @@ preflight_sudo() {
 show_plan() {
   local m
   PLAN_ONLY=true
+  PLAN_SECTION_SEEN=false
   for m in "${MANAGERS[@]}"; do
     run_manager "$m"
   done

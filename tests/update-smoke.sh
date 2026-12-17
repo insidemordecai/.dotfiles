@@ -239,6 +239,7 @@ out="$(run_update --check 2>&1)"
 rc=$?
 assert_equal 0 "$rc" "macOS --check exits 0"
 assert_contains "$out" "Homebrew" "macOS detects Homebrew"
+assert_contains "$out" "== Homebrew ==" "--check keeps top-level manager headings"
 assert_contains "$out" "git 1.0 -> 2.0" "Homebrew check lists updates"
 assert_contains "$(cat "$CALL_LOG")" "brew outdated" "--check runs brew outdated"
 assert_not_contains "$(cat "$CALL_LOG")" "sudo" "--check does not use sudo"
@@ -253,6 +254,34 @@ assert_contains "$out" "APT" "Debian detects APT"
 assert_contains "$out" "libc6" "APT check lists package names"
 assert_contains "$(cat "$CALL_LOG")" "apt-get -s upgrade" "--check uses apt-get simulate"
 assert_not_contains "$(cat "$CALL_LOG")" "sudo" "--check does not use sudo"
+end_sandbox
+
+new_sandbox
+printf 'ID="debian"\nID_LIKE="ubuntu debian"\n' >"$OS_RELEASE"
+make_fake apt-get
+out="$(run_update --check 2>&1)"
+rc=$?
+assert_equal 0 "$rc" "quoted Debian os-release exits 0"
+assert_contains "$out" "APT" "quoted os-release detects APT"
+assert_contains "$out" "libc6" "quoted os-release runs the APT check"
+end_sandbox
+
+new_sandbox
+printf 'ID=debian\r\nID_LIKE=debian\r\n' >"$OS_RELEASE"
+make_fake apt-get
+out="$(run_update --check 2>&1)"
+rc=$?
+assert_equal 0 "$rc" "CRLF Debian os-release exits 0"
+assert_contains "$out" "APT" "CRLF os-release detects APT"
+end_sandbox
+
+new_sandbox
+printf 'ID=debian' >"$OS_RELEASE"
+make_fake apt-get
+out="$(run_update --check 2>&1)"
+rc=$?
+assert_equal 0 "$rc" "os-release without trailing newline exits 0"
+assert_contains "$out" "APT" "os-release without trailing newline detects APT"
 end_sandbox
 
 new_sandbox
@@ -279,6 +308,9 @@ make_fake brew
 out="$(run_update --dry-run 2>&1)"
 rc=$?
 assert_equal 0 "$rc" "--dry-run exits 0"
+assert_contains "$out" "== Plan ==" "--dry-run prints the Plan heading"
+assert_contains "$out" "  -- Homebrew --" "--dry-run nests manager headings"
+assert_contains "$out" '    $ env HOMEBREW_NO_AUTO_UPDATE=1 brew update' "--dry-run indents planned commands"
 assert_contains "$out" "brew update" "--dry-run prints commands"
 assert_contains "$out" "planned" "--dry-run summary says planned"
 assert_file_empty "$CALL_LOG" "--dry-run executes nothing"
@@ -335,6 +367,8 @@ calls="$(cat "$CALL_LOG")"
 assert_equal 0 "$rc" "macOS --yes exits 0"
 assert_contains "$calls" "brew update" "--yes runs brew update"
 assert_contains "$calls" "brew upgrade" "--yes runs brew upgrade"
+assert_contains "$out" "== Homebrew ==" "--yes keeps top-level manager headings"
+assert_not_contains "$out" "  -- Homebrew --" "--yes does not nest manager headings"
 assert_contains "$out" "ok" "--yes summary reports success"
 end_sandbox
 
