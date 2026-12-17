@@ -239,6 +239,7 @@ out="$(run_update --check 2>&1)"
 rc=$?
 assert_equal 0 "$rc" "macOS --check exits 0"
 assert_contains "$out" "Homebrew" "macOS detects Homebrew"
+assert_contains "$out" "== Homebrew ==" "--check keeps top-level manager headings"
 assert_contains "$out" "git 1.0 -> 2.0" "Homebrew check lists updates"
 assert_contains "$(cat "$CALL_LOG")" "brew outdated" "--check runs brew outdated"
 assert_not_contains "$(cat "$CALL_LOG")" "sudo" "--check does not use sudo"
@@ -279,6 +280,9 @@ make_fake brew
 out="$(run_update --dry-run 2>&1)"
 rc=$?
 assert_equal 0 "$rc" "--dry-run exits 0"
+assert_contains "$out" "== Plan ==" "--dry-run prints the Plan heading"
+assert_contains "$out" "  -- Homebrew --" "--dry-run nests manager headings"
+assert_contains "$out" '    $ env HOMEBREW_NO_AUTO_UPDATE=1 brew update' "--dry-run indents planned commands"
 assert_contains "$out" "brew update" "--dry-run prints commands"
 assert_contains "$out" "planned" "--dry-run summary says planned"
 assert_file_empty "$CALL_LOG" "--dry-run executes nothing"
@@ -335,6 +339,8 @@ calls="$(cat "$CALL_LOG")"
 assert_equal 0 "$rc" "macOS --yes exits 0"
 assert_contains "$calls" "brew update" "--yes runs brew update"
 assert_contains "$calls" "brew upgrade" "--yes runs brew upgrade"
+assert_contains "$out" "== Homebrew ==" "--yes keeps top-level manager headings"
+assert_not_contains "$out" "  -- Homebrew --" "--yes does not nest manager headings"
 assert_contains "$out" "ok" "--yes summary reports success"
 end_sandbox
 

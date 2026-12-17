@@ -13,6 +13,7 @@ SCRIPT_VERSION="1.0.0"
 CHECK_ONLY=false
 DRY_RUN=false
 PLAN_ONLY=false
+PLAN_SECTION_SEEN=false
 ASSUME_YES=false
 CLEAN=false
 QUIET=false
@@ -117,7 +118,15 @@ die() {
 
 section() {
   if [ "$QUIET" = false ]; then
-    printf '\n%s== %s ==%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
+    if [ "$PLAN_ONLY" = true ]; then
+      if [ "$PLAN_SECTION_SEEN" = true ]; then
+        printf '\n'
+      fi
+      printf '  %s-- %s --%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
+      PLAN_SECTION_SEEN=true
+    else
+      printf '\n%s== %s ==%s\n' "$C_BOLD$C_BLUE" "$*" "$C_RESET"
+    fi
   fi
 }
 
@@ -501,11 +510,14 @@ run_checks() {
 }
 
 run_cmd() {
-  local label="$1"
+  local label="$1" indent="  "
   shift
 
-  printf '%s  $ %s%s\n' "$C_DIM" "$*" "$C_RESET"
-  log_msg "  \$ $*"
+  if [ "$PLAN_ONLY" = true ]; then
+    indent="    "
+  fi
+  printf '%s%s$ %s%s\n' "$C_DIM" "$indent" "$*" "$C_RESET"
+  log_msg "${indent}\$ $*"
 
   if [ "$PLAN_ONLY" = true ] || [ "$DRY_RUN" = true ]; then
     return 0
@@ -723,6 +735,7 @@ preflight_sudo() {
 show_plan() {
   local m
   PLAN_ONLY=true
+  PLAN_SECTION_SEEN=false
   for m in "${MANAGERS[@]}"; do
     run_manager "$m"
   done
