@@ -257,6 +257,34 @@ assert_not_contains "$(cat "$CALL_LOG")" "sudo" "--check does not use sudo"
 end_sandbox
 
 new_sandbox
+printf 'ID="debian"\nID_LIKE="ubuntu debian"\n' >"$OS_RELEASE"
+make_fake apt-get
+out="$(run_update --check 2>&1)"
+rc=$?
+assert_equal 0 "$rc" "quoted Debian os-release exits 0"
+assert_contains "$out" "APT" "quoted os-release detects APT"
+assert_contains "$out" "libc6" "quoted os-release runs the APT check"
+end_sandbox
+
+new_sandbox
+printf 'ID=debian\r\nID_LIKE=debian\r\n' >"$OS_RELEASE"
+make_fake apt-get
+out="$(run_update --check 2>&1)"
+rc=$?
+assert_equal 0 "$rc" "CRLF Debian os-release exits 0"
+assert_contains "$out" "APT" "CRLF os-release detects APT"
+end_sandbox
+
+new_sandbox
+printf 'ID=debian' >"$OS_RELEASE"
+make_fake apt-get
+out="$(run_update --check 2>&1)"
+rc=$?
+assert_equal 0 "$rc" "os-release without trailing newline exits 0"
+assert_contains "$out" "APT" "os-release without trailing newline detects APT"
+end_sandbox
+
+new_sandbox
 printf 'ID=arch\nID_LIKE=arch\n' >"$OS_RELEASE"
 make_fake pacman yay flatpak
 out="$(run_update --yes --clean 2>&1)"
