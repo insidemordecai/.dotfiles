@@ -119,6 +119,13 @@ They only work on Fedora with `dnf`.
 `upall` is cross-platform and runs [the update script](updating.md).
 Remove or rewrite the Fedora-only aliases for your distribution; the unrelated aliases (`eza`, `trash`, `zoxide`, Git) work anywhere the tools are installed.
 
+### `upall` still runs `dnf` on Debian
+
+Older dotfiles defined `alias upall='sudo dnf update -y && flatpak update -y'` in `.shell.d/aliases`.
+Aliases are loaded when a shell starts, so pulling the new dotfiles does not update `upall` in an already-open shell.
+Start a new shell (or run `exec zsh`) and confirm with `type upall`; it should point at `~/.dotfiles/scripts/update.sh`.
+If it still shows `dnf`, check that `~/.dotfiles` is on a current commit and that `~/.shell.d` points at the repo.
+
 ### `eza` or `trash` not found
 
 The aliases assume both are installed.

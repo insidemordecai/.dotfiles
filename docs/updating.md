@@ -1,7 +1,7 @@
 # Updating packages
 
 `scripts/update.sh` updates the package managers installed on the machine.
-It detects macOS or Linux, works out which managers are present, prints a plan, and asks for confirmation before changing anything.
+It detects macOS or Linux, reads `/etc/os-release` on Linux to identify the distribution, works out which managers are present, prints a plan, and asks for confirmation before changing anything.
 The `upall` alias points at the same script, so `upall`, `upall --check`, and `upall --yes` behave exactly like the script with those flags.
 
 ## Quick start
@@ -20,6 +20,30 @@ Useful first runs:
 ./scripts/update.sh --yes --clean    # unattended plus cleanup
 ```
 
+## Reading the plan
+
+Before changing anything, the script prints the exact commands under one `Plan` heading.
+Manager headings are nested under it:
+
+```text
+== Plan ==
+  -- Homebrew --
+    $ env HOMEBREW_NO_AUTO_UPDATE=1 brew update
+    $ env HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade
+
+  -- APT --
+    $ sudo apt-get update
+    $ sudo apt-get -y ... upgrade
+
+== Summary ==
+  Homebrew           planned
+  APT                planned
+```
+
+`--dry-run` prints the same nested plan and exits without running it.
+During an interactive run the plan is followed by a confirmation prompt; after confirmation the real run prints top-level manager headings (`== Homebrew ==`, `== APT ==`) alongside live command output.
+`--check` and `--yes` do not print a plan.
+
 ## Modes
 
 | Mode | Changes the system | Prompts | Typical use |
@@ -32,6 +56,22 @@ Useful first runs:
 The modes are mutually exclusive.
 Combining `--check` with `--dry-run`, `--yes`, or `--clean` exits `2` with an explanation.
 `--check` and `--dry-run` never request sudo.
+
+## Distro detection
+
+On Linux the script reads `ID` and `ID_LIKE` from `/etc/os-release` directly in Bash, with no `awk`.
+Quoted values, CRLF line endings, and a missing final newline are handled without warnings.
+
+Recognized families:
+
+| Family | `ID` / `ID_LIKE` examples | Native manager |
+| --- | --- | --- |
+| Debian | `debian`, `ubuntu`, `linuxmint`, `pop`, `raspbian`, `kali` | `apt-get` |
+| Fedora/RHEL | `fedora`, `rhel`, `centos`, `rocky`, `almalinux` | `dnf` |
+| Arch | `arch`, `manjaro`, `endeavouros` | `pacman` |
+
+If the distribution is unrecognized, or its expected native manager is not installed, the script falls back to whichever native manager is available, checking `apt-get`, then `dnf`, then `pacman`.
+Homebrew and Flatpak are detected by looking for their commands, regardless of distribution.
 
 ## Managers
 
@@ -178,6 +218,7 @@ The suite covers:
 - `--help`, `--version`, unknown options, conflicting modes, and `--check` with `--clean`.
 - Unsupported OS, no detected managers, missing `--only` manager.
 - macOS Homebrew, Debian APT, Arch pacman plus yay, and Flatpak detection.
+- Quoted, CRLF, and newline-less `os-release` files, plus nested plan output.
 - `--check` using only read-only queries and never sudo.
 - `--dry-run` and `--dry-run --clean` executing zero commands.
 - `--only` and `--skip` filtering.
